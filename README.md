@@ -94,14 +94,14 @@ It does not implement hypermedia controls that guide clients through available a
 
 ## Actual lazy-loading build measurements
 
-This section must contain measurements from two builds of the same frontend revision: one with DoctorPanel eagerly imported and one using `React.lazy`/`Suspense`. Do not estimate the values. The environment has not yet produced build output.
+These are measurements from two builds of the same frontend revision: one with DoctorPanel eagerly imported and one using `React.lazy`/`Suspense`. The lazy build was rerun during the completion audit and its output matched the recorded values.
 
 | Build | Main JS bundle | DoctorPanel chunk |
 |---|---:|---:|
 | Before lazy loading | 276.99 kB | Included in main bundle |
 | After lazy loading | 276.58 kB | 2.48 kB |
 
-Build output was captured with Vite 8.4.2. Browser check: open DevTools Network, select Slow 3G, load `/book` or `/my-appointments`, verify the DoctorPanel chunk is absent, then navigate to `/doctor` as a doctor and verify the chunk downloads. This Network-panel check is still pending.
+Build output was captured with Vite 8.4.2 in [`output/build/before-lazy.txt`](output/build/before-lazy.txt) and [`output/build/after-lazy.txt`](output/build/after-lazy.txt). Browser check: open DevTools Network, select Slow 3G, load `/book` or `/my-appointments`, verify the DoctorPanel chunk is absent, then navigate to `/doctor` as a doctor and verify the chunk downloads. This Network-panel check is still pending.
 
 ## Cache performance measurements
 
@@ -109,10 +109,10 @@ Measure each request with Postman after the first cache miss. A doctor update sh
 
 | Request | 1 | 2 | 3 | Average |
 |---|---:|---:|---:|---:|
-| MISS | Not measured | Not measured | Not measured | Not measured |
-| HIT | Not measured | Not measured | Not measured | Not measured |
+| MISS | 44.83 ms | 44.00 ms | 51.26 ms | 46.70 ms |
+| HIT | 4.92 ms | 5.23 ms | 3.27 ms | 4.47 ms |
 
-Interpretation: performance difference is pending until the six request timings are collected from the running MongoDB-backed API.
+The audit verified `X-Cache: MISS` and `X-Cache: HIT` headers and confirmed that each doctor update was followed by MISS then HIT. Timings were measured around HTTP requests to the MongoDB-backed API with a local Node fetch harness after invalidating the cache before each MISS; they are not Postman measurements. They are environment-specific; the HIT requests were faster in this run.
 
 ## Scaling analysis
 
@@ -131,9 +131,13 @@ With three backend instances, each instance’s node-cache holds a different cop
 9. In server output, confirm the request completion line appears before `[REMINDER] done`.
 10. In the frontend, verify patient registration/sign-in, doctor loading, fee calculation, both combined filters, cancellation without a refetch, route guards and lazy loading.
 
-The local middleware smoke run verified missing and invalid JWTs return 401, doctors are rejected from patient-only endpoints with 403, patients are rejected from doctor-only endpoints with 403, and unknown routes return 404. Backend source files also pass `node --check`, and the frontend production build succeeds.
+The local middleware smoke run verified missing and invalid JWTs return 401, doctors are rejected from patient-only endpoints with 403, patients are rejected from doctor-only endpoints with 403, and unknown routes return 404. Backend source files pass `node --check`, and the frontend production build succeeds.
 
-The current environment has no local MongoDB server binary and cannot reach `127.0.0.1:27017`. Database-backed checks, seed execution, cache timings and the Postman/Compass evidence remain pending until a MongoDB server is reachable.
+Completion audit (8 December 2026): the configured MongoDB connection succeeded and selected database `test`. A database-backed HTTP integration run verified patient registration (including ignoring a supplied doctor role), login and one-hour JWT, duplicate email and schema errors, doctor listing, unavailable-doctor rejection, booking with a server-calculated fee, duplicate booking conflict, populated owner-filtered appointments, owner/non-owner cancellation, cancellation slot reuse, authorization, status progression, Mongoose cast/validation error mapping, and a concurrent same-slot race (one 201 and one 409). All temporary records created by the audit were removed. The first run passed 28 of 29 assertions and exposed a cancelled-to-booked status regression; after the targeted fix, the regression check returned 400 and the valid forward status sequence still passed.
+
+The booking response completed in 207.77 ms during the integration run. The server's response-finish log appeared before the reminder completion log, which followed after the configured two-second delay. The measured request duration is a single-run observation, not a guaranteed latency.
+
+Frontend source review confirms API calls, localStorage authentication, role-based routing, combined client-side filters, in-state cancellation updates, loading/error handling, dynamic fee calculation, and the lazy DoctorPanel import. The production build verifies that DoctorPanel is emitted as a separate chunk. Browser interaction checks for frontend registration/login, API wiring, filtering, cancellation state, route redirects, and the Slow 3G Network panel remain unverified: the available browser-control kernel failed to initialize in this environment. The seed command and Compass/Postman screenshots also remain unverified.
 
 The taste skill's browser performance check ran at desktop and phone widths with 0 FAIL findings. It reported 2 WARNs because host CPU load rose from 31% to 100%, so timing verdicts were capped at WARN. It reported 0 broken requests and no layout shift issue.
 

@@ -56,7 +56,8 @@ exports.updateStatus = async (req, res, next) => {
       ? await Appointment.findById(req.params.id)
       : await Appointment.findOne({ appointmentNo: req.params.id });
     if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found.' });
-    if (progression.indexOf(status) !== progression.indexOf(appointment.status) + 1) return res.status(400).json({ success: false, message: 'Status must move forward one step at a time.' });
+    const currentIndex = progression.indexOf(appointment.status);
+    if (currentIndex < 0 || progression.indexOf(status) !== currentIndex + 1) return res.status(400).json({ success: false, message: 'Status must move forward one step at a time.' });
     appointment.status = status;
     await appointment.save();
     return res.status(200).json({ success: true, appointment });

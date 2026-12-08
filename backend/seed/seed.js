@@ -12,10 +12,11 @@ async function seed() {
     { name: 'Dr. Nisha Shah', specialization: 'Dermatology', consultationFee: 750, isAvailable: false }
   ];
   for (const doctor of doctors) await Doctor.updateOne({ name: doctor.name }, { $set: doctor }, { upsert: true });
-  const password = process.env.SEED_DOCTOR_PASSWORD || 'DoctorDemo123!';
+  const password = process.env.SEED_DOCTOR_PASSWORD;
+  if (!password) throw new Error('Set SEED_DOCTOR_PASSWORD in backend/.env before seeding.');
   const hash = await bcrypt.hash(password, 12);
   await User.updateOne({ email: 'doctor@medislot.example' }, { $set: { name: 'Dr. Asha Mehta', email: 'doctor@medislot.example', password: hash, phone: '9000000001', role: 'doctor' } }, { upsert: true });
-  console.log('Seeded 3 doctors and doctor@medislot.example (password from SEED_DOCTOR_PASSWORD or documented demo default).');
+  console.log('Seeded 3 doctors and doctor@medislot.example (password from SEED_DOCTOR_PASSWORD).');
   process.exit(0);
 }
 

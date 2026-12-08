@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Doctor = require('../models/Doctor');
 const Appointment = require('../models/Appointment');
 const appointmentEvents = require('../events/appointmentEvents');
@@ -41,6 +42,7 @@ exports.cancel = async (req, res, next) => {
     if (appointment.status !== 'booked') return res.status(400).json({ success: false, message: 'Only booked appointments can be cancelled.' });
     appointment.status = 'cancelled';
     await appointment.save();
+    await appointment.populate('doctorId', 'name specialization');
     return res.status(200).json({ success: true, appointment });
   } catch (error) { next(error); }
 };
@@ -50,7 +52,9 @@ exports.updateStatus = async (req, res, next) => {
   try {
     const { status } = req.body;
     if (!progression.includes(status)) return res.status(400).json({ success: false, message: 'Invalid appointment status.' });
-    const appointment = await Appointment.findById(req.params.id);
+    const appointment = mongoose.isValidObjectId(req.params.id)
+      ? await Appointment.findById(req.params.id)
+      : await Appointment.findOne({ appointmentNo: req.params.id });
     if (!appointment) return res.status(404).json({ success: false, message: 'Appointment not found.' });
     if (progression.indexOf(status) !== progression.indexOf(appointment.status) + 1) return res.status(400).json({ success: false, message: 'Status must move forward one step at a time.' });
     appointment.status = status;

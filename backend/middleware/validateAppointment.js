@@ -6,8 +6,10 @@ module.exports = function validateAppointment(req, res, next) {
   if (!mongoose.isValidObjectId(doctorId)) return res.status(400).json({ success: false, message: 'A valid doctorId is required.' });
   if (!date || Number.isNaN(Date.parse(date))) return res.status(400).json({ success: false, message: 'A valid date is required.' });
   const day = new Date(date);
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  if (Number.isNaN(day.getTime()) || new Date(day.getFullYear(), day.getMonth(), day.getDate()) < today) return res.status(400).json({ success: false, message: 'Appointment date cannot be in the past.' });
+  const today = new Date();
+  const requestedUTC = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
+  const todayUTC = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  if (Number.isNaN(day.getTime()) || requestedUTC < todayUTC) return res.status(400).json({ success: false, message: 'Appointment date cannot be in the past.' });
   if (!slots.includes(timeSlot)) return res.status(400).json({ success: false, message: 'Choose one of the allowed time slots.' });
   if (!['in-person', 'video'].includes(visitType)) return res.status(400).json({ success: false, message: 'visitType must be in-person or video.' });
   next();

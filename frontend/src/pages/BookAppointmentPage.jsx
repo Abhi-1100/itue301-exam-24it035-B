@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import NavBar from '../components/NavBar'
 import { API_URL, useAuth } from '../context/AuthContext'
@@ -16,7 +16,7 @@ export default function BookAppointmentPage() {
     return () => { active = false }
   }, [])
   const doctor = doctors.find(item => item._id === form.doctorId)
-  const fee = useMemo(() => doctor ? Math.round(doctor.consultationFee * (form.visitType === 'video' ? 0.8 : 1)) : 0, [doctor, form.visitType])
+  const fee = doctor ? Math.round(doctor.consultationFee * (form.visitType === 'video' ? 0.8 : 1)) : 0
   function update(event) { setForm({ ...form, [event.target.name]: event.target.value }); setNotice('') }
   async function submit(event) {
     event.preventDefault(); setError(''); setNotice('')
@@ -29,7 +29,8 @@ export default function BookAppointmentPage() {
       setForm(current => ({ ...current, date: '', timeSlot: '' }))
     } catch (err) { setError(err.message) }
   }
-  const today = new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   return <><NavBar/><main className="app-shell">
     <div className="page-heading"><div><span className="eyebrow">Patient workspace</span><h1>Book an appointment</h1><p>Choose a specialist and a time that works for you.</p></div><span className="heading-icon">＋</span></div>
     <div className="booking-layout"><form className="panel booking-form" onSubmit={submit}>

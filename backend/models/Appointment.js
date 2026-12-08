@@ -12,11 +12,11 @@ const appointmentSchema = new mongoose.Schema({
   status: { type: String, enum: ['booked', 'checked-in', 'in-consultation', 'completed', 'cancelled'], default: 'booked' }
 }, { timestamps: true });
 
-appointmentSchema.index({ doctorId: 1, date: 1, timeSlot: 1 });
 appointmentSchema.index({ patientId: 1, date: -1 });
+// This compound index is also the atomic booking constraint. Cancelled visits are excluded.
 appointmentSchema.index({ doctorId: 1, date: 1, timeSlot: 1 }, {
   unique: true,
-  partialFilterExpression: { status: { $in: ['booked', 'checked-in', 'in-consultation'] } },
+  partialFilterExpression: { status: { $in: ['booked', 'checked-in', 'in-consultation', 'completed'] } },
   name: 'one_active_booking_per_doctor_slot'
 });
 

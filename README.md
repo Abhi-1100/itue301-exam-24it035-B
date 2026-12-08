@@ -87,6 +87,85 @@ Base URL: `http://localhost:5000/api/v1`
 
 Protected requests use `Authorization: Bearer <token>`. Appointment dates are stored at UTC midnight. A conflict with an existing non-cancelled booking returns HTTP 409. Duplicate active-slot index errors also map to HTTP 409, including simultaneous requests.
 
+## How validation, authentication and roles work
+
+This section follows the request from the browser to MongoDB and back. The main implementation is in `frontend/src/context/AuthContext.jsx`, `frontend/src/components/ProtectedRoute.jsx`, `backend/routes/`, `backend/middleware/`, `backend/controllers/` and `backend/models/`.
+
+### 1. Patient registration and input validation
+
+1. The sign-in page in `frontend/src/pages/LoginPage.jsx` renders the registration fields for name, email, phone and password. Browser form attributes require the fields, use email input handling, require an eight-character password and constrain the phone to ten digits. These checks improve form use, but browser checks can be bypassed, so the API and database also validate data.
+2. `POST /api/v1/auth/register` accepts only the fields it reads (`name`, `email`, `password`, `phone`). It explicitly stores `role: 'patient'`; a caller cannot become a doctor by sending `role: 'doctor'` in JSON.
+3. The controller rejects missing required values with HTTP 400, then hashes the password using bcrypt with 12 salt rounds. The plaintext password is not stored.
+4. The `User` schema trims names and emails, lowercases and uniquely indexes email, requires a phone matching exactly ten digits, excludes password from ordinary queries (`select: false`), and restricts role values to `patient`, `doctor` or `admin`. Mongoose schema failures are converted to HTTP 400. Duplicate unique values become HTTP 409.
+5. Registration returns HTTP 201 with a safe user object containing ID, name, email, phone and role. It does not return a password/hash. The frontend then calls login with the submitted email and password; registration itself does not issue a token.
+
+### 2. Sign-in and session storage
+
+1. `POST /api/v1/auth/login` finds the email in lowercase and explicitly selects the normally hidden password hash. It uses `bcrypt.compare` to check the submitted password.
+2. Missing account and wrong password intentionally share the same HTTP 401 message (“Email or password is incorrect.”), avoiding a distinction between unknown accounts and incorrect credentials.
+3. On success, the API signs a JWT containing the user ID and role, with the server's `JWT_SECRET` and a one-hour expiry. Startup fails if `JWT_SECRET` is not configured.
+4. The frontend stores `{ user, token, role }` in localStorage under `medislot-session`, and `AuthProvider` restores it when the page reloads. Logout deletes that value and clears React state. This is a browser-held bearer token; the app does not use a server session or refresh-token flow.
+
+### 3. Authentication versus authorization
+
+These are separate checks:
+
+- **Authentication** (`backend/middleware/authGuard.js`) answers “is this request accompanied by a valid identity?” Protected calls must include `Authorization: Bearer <token>`. Missing/malformed credentials, invalid signatures and expired JWTs return HTTP 401. A verified token is decoded into `req.user = { id, role }`.
+- **Role authorization** (`backend/middleware/authorize.js`) answers “does this identity have one of the permitted roles?” Route middleware returns HTTP 403 when the token role is not allowed.
+- **Record ownership** is a further check in the appointment cancellation controller: it compares the appointment's `patientId` with `req.user.id`. A signed-in user cannot cancel somebody else's appointment; that returns HTTP 403.
+
+The role currently comes from the trusted server-side user record when login creates the JWT, and from the signed token on subsequent API calls. A normal registration request always creates a patient. The seed script is the supplied path to a doctor account: it upserts `doctor@medislot.example` with role `doctor` and a bcrypt hash of `SEED_DOCTOR_PASSWORD`. The password must be set in the backend environment before seeding. The schema also permits `admin`, but no admin account or admin-only route is implemented in this project.
+
+### 4. Frontend route guards and API permission map
+
+`ProtectedRoute` in the React app provides navigation behavior for user experience. A missing token is redirected to `/`; a wrong-role visitor is redirected to the other role's home area. `App.jsx` protects `/book` and `/my-appointments` for patients, and `/doctor` for doctors. These browser guards are not security boundaries: every protected API route independently runs backend authentication and authorization middleware.
+
+| API action | API checks | Additional rule |
+|---|---|---|
+| Register / login | Public | Registration always assigns patient role |
+| List doctors | Public | Results use a 60-second in-process cache |
+| Change doctor availability | Valid JWT + doctor role | Controller accepts a boolean `isAvailable` |
+| Book appointment | Valid JWT + patient role, then request validation | Fee and patient ID are assigned by server |
+| List `/appointments/my` | Valid JWT + patient role | Query filters by the token's user ID |
+| Cancel appointment | Valid JWT | Controller requires matching patient owner and `booked` status |
+| Advance appointment status | Valid JWT + doctor role | Status must advance exactly one step |
+
+**Doctor assignment detail:** doctor login identity is a `User` document, while bookable profiles are separate `Doctor` documents. The seed inserts three doctor profiles and one doctor-role login, but does not store a link between that login and a particular `Doctor` profile. Accordingly, the current status endpoint allows any authenticated doctor-role account to advance any appointment through the permitted status sequence; it does not verify that the doctor is assigned to that appointment. The availability update endpoint also does not link the doctor user to the doctor profile: it uses the user ID as the profile ID for the optional fee update, while a doctor-role user can update availability for the supplied profile ID. This is the implemented authorization behavior, not an assignment model.
+
+### 5. Appointment request validation and booking
+
+For `POST /api/v1/appointments`, middleware runs in order: JWT authentication, patient-role authorization, request validation, then the booking controller. The request accepts `doctorId`, `date`, `timeSlot` and optional `visitType` (defaults to `in-person`). The validation middleware checks:
+
+- `doctorId` is a valid MongoDB ObjectId.
+- A date is provided and parseable; its UTC calendar day is today or later. The stored value is normalized to midnight UTC, so comparisons are day-based rather than dependent on local time of day.
+- `timeSlot` is one of `09:00`, `09:30`, `10:00`, `10:30`, `11:00`, `11:30`, `12:00` or `12:30`.
+- `visitType` is `in-person` or `video`.
+
+The controller then confirms the doctor exists (404) and is available (400), checks for an existing non-cancelled visit in the same doctor/date/slot (409), and calculates the fee from the doctor's stored consultation fee. Video visits receive a 20% reduction (rounded to the nearest whole unit); the client cannot set the persisted fee. Patient ID comes from the verified JWT, not the request body. A successful record starts with status `booked` and gets a generated `MS…` appointment number.
+
+There are two layers for slot protection: the controller's query gives a helpful conflict response, while the unique partial MongoDB index on doctor/date/slot is the final atomic guard during concurrent booking. It includes booked, checked-in, in-consultation and completed records, and excludes cancelled records, so a cancelled slot can be reused. Duplicate-key errors are translated to HTTP 409.
+
+### 6. Reading, cancelling and advancing appointments
+
+- `GET /appointments/my` queries by the authenticated user's ID, populates the doctor's name and specialization, then sorts by appointment date descending and creation time descending.
+- Cancellation first finds the record, checks owner ID, and permits only status `booked`. A missing record returns 404, non-owner returns 403, and any other status returns 400. Cancellation saves status `cancelled`, which releases the unique slot constraint.
+- Doctor status updates accept either MongoDB appointment ID or appointment number. Only these sequential transitions are accepted: `booked` → `checked-in` → `in-consultation` → `completed`. Invalid, skipped, backward or cancelled-to-booked changes return 400; absent records return 404.
+- Mongoose models provide required fields, references, enums, bounds, timestamps and indexes as a second validation layer. The `Appointment` schema repeats the allowed slot and visit type values, and enforces non-negative fees and allowed statuses.
+
+### 7. Errors, logging and post-booking reminder event
+
+The API installs JSON parsing and request logging before its routes. Each completed response logs method, path, status and elapsed milliseconds. Unknown routes return JSON HTTP 404. The centralized error handler maps Mongoose validation errors to 400, cast errors to 400, MongoDB duplicate-key errors to 409, and unexpected errors to a generic HTTP 500 response without exposing internal details. Controllers pass asynchronous failures to this handler.
+
+After persisting a booking, the API sends the HTTP 201 response and schedules an in-process `appointment-booked` event with `setImmediate`. The listener logs a simulated reminder start, waits two seconds, then logs completion. This demonstrates asynchronous event flow; it does not send an email/SMS, and an in-process event is not durable across server restarts.
+
+### 8. Security and validation limits to understand
+
+- Password minimum length is enforced by the frontend's form but is not repeated as a minimum in the backend `User` schema/controller. Server-side registration currently checks presence, then relies on schema validation for name, email and phone structure. Add explicit server-side password and email-format policy if this project is used beyond the practical demonstration.
+- A JWT role is accepted until token expiry. There is no token revocation or database role refresh on each request; changing a role in MongoDB does not change already-issued tokens.
+- `admin` is an allowed schema role but has no route permissions or user interface.
+- The doctor profile and doctor login are not linked, and the current doctor endpoints do not enforce assignment. See “Doctor assignment detail” above.
+- The app uses localStorage for the bearer token. Protect the frontend against script injection and use HTTPS in deployment; this repository is configured as a local learning project.
+
 ### Richardson Maturity Model
 
 The API is **Level 2**: it uses resource-oriented URLs, HTTP methods and status codes with JSON representations.
